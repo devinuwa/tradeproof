@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useLedger } from "@/components/ledger-provider";
 import { Button, Card, EmptyState, Field, inputClass } from "@/components/ui";
 import { formatDisplayDate, todayIso } from "@/lib/dates";
@@ -20,12 +20,19 @@ export default function SalesPage() {
   const currency = ledger.profile.currency;
   const product = ledger.products.find((item) => item.id === productId) ?? null;
 
-  useEffect(() => {
-    if (ledger.products.some((item) => item.id === productId)) return;
-    const first = ledger.products[0];
-    setProductId(first?.id ?? "");
-    setPrice(first ? minorToMajorInput(first.priceMinor) : "");
-  }, [ledger.products, productId]);
+  const [syncedProducts, setSyncedProducts] = useState(ledger.products);
+
+  // Keep the selection valid when the product list changes: if the selected
+  // product is gone, fall back to the first product during render instead of
+  // in an effect.
+  if (ledger.products !== syncedProducts) {
+    setSyncedProducts(ledger.products);
+    if (!ledger.products.some((item) => item.id === productId)) {
+      const first = ledger.products[0];
+      setProductId(first?.id ?? "");
+      setPrice(first ? minorToMajorInput(first.priceMinor) : "");
+    }
+  }
 
   const rows = useMemo(() => {
     return [...ledger.sales]
