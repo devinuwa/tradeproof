@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { SalesChart } from "@/components/sales-chart";
 import { useLedger } from "@/components/ledger-provider";
 import { Card } from "@/components/ui";
@@ -16,10 +16,15 @@ export default function DashboardPage() {
   const [editing, setEditing] = useState(ledger.profile.name.trim().length === 0);
   const [error, setError] = useState<string | null>(null);
   const [chart, setChart] = useState<"daily" | "monthly">("daily");
+  const [syncedProfile, setSyncedProfile] = useState(ledger.profile);
 
-  useEffect(() => {
+  // Keep the editable draft in step with the stored profile: when the ledger's
+  // profile changes (for example the demo data is loaded), reset the draft
+  // during render instead of in an effect.
+  if (ledger.profile !== syncedProfile) {
+    setSyncedProfile(ledger.profile);
     setProfile(ledger.profile);
-  }, [ledger]);
+  }
 
   const currency = ledger.profile.currency;
   const cards = [
