@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useMemo, useState, useSyncExternalStore } from "react";
 import { reviewFlags } from "@/lib/flags";
 import { adjustStock, createProduct, deleteProduct, editProduct, emptyLedger, normalizeProfile, recordSale, voidSale } from "@/lib/ledger-ops";
 import { fingerprint, summarize } from "@/lib/metrics";
@@ -30,21 +30,52 @@ interface LedgerContextValue {
 
 const LedgerContext = createContext<LedgerContextValue | null>(null);
 
+// The ledger is persisted in local storage, an external system, so it lives
+// in a small external store and is read with useSyncExternalStore. The server
+// snapshot is null, which keeps the loading state for the server render and
+// hydration; the first client snapshot loads the persisted state.
+interface LedgerStore {
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => PersistedState | null;
+  getServerSnapshot: () => PersistedState | null;
+  commit: (next: PersistedState) => string | null;
+}
+
+function createLedgerStore(): LedgerStore {
+  let snapshot: PersistedState | null = null;
+  let loaded = false;
+  const listeners = new Set<() => void>();
+  return {
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getSnapshot() {
+      if (!loaded) {
+        loaded = true;
+        snapshot = loadState();
+      }
+      return snapshot;
+    },
+    getServerSnapshot() {
+      return null;
+    },
+    commit(next) {
+      loaded = true;
+      snapshot = next;
+      const error = saveState(next);
+      for (const listener of listeners) listener();
+      return error;
+    },
+  };
+}
+
 export function LedgerProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<PersistedState | null>(null);
+  const [store] = useState(createLedgerStore);
+  const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot);
   const [persistError, setPersistError] = useState<string | null>(null);
-  const stateRef = useRef<PersistedState | null>(null);
-
-  useEffect(() => {
-    const loaded = loadState();
-    stateRef.current = loaded;
-    setState(loaded);
-  }, []);
-
-  useEffect(() => {
-    if (!state) return;
-    setPersistError(saveState(state));
-  }, [state]);
 
   const value = useMemo<LedgerContextValue | null>(() => {
     if (!state) return null;
@@ -53,13 +84,11 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
     const flags = reviewFlags(ledger, summary);
 
     const commit = (next: PersistedState) => {
-      stateRef.current = next;
-      setState(next);
+      setPersistError(store.commit(next));
     };
 
     const mutate = (apply: (current: Ledger) => { ledger: Ledger } | { error: string }): string | null => {
-      const current = stateRef.current;
-      if (!current) return "The ledger is still loading.";
+      const current = state;
       const active = current.active === "demo" ? current.demo : current.live;
       const result = apply(active);
       if ("error" in result) return result.error;
@@ -87,25 +116,19 @@ export function LedgerProvider({ children }: { children: React.ReactNode }) {
       sell: (input) => mutate((current) => recordSale(current, input)),
       voidRecordedSale: (id) => mutate((current) => voidSale(current, id)),
       loadDemo: () => {
-        const current = stateRef.current;
-        if (!current) return;
-        commit({ ...current, active: "demo", demo: buildDemoLedger() });
+        commit({ ...state, active: "demo", demo: buildDemoLedger() });
       },
       useOwnRecords: () => {
-        const current = stateRef.current;
-        if (!current) return;
-        commit({ ...current, active: "live" });
+        commit({ ...state, active: "live" });
       },
       clearOwnRecords: () => {
-        const current = stateRef.current;
-        if (!current) return;
-        commit({ ...current, active: "live", live: emptyLedger("live") });
+        commit({ ...state, active: "live", live: emptyLedger("live") });
       },
       rememberInsight: (insight) => {
         mutate((current) => ({ ledger: { ...current, insight } }));
       },
     };
-  }, [persistError, state]);
+  }, [persistError, state, store]);
 
   if (!value) {
     return <div className="grid min-h-full place-items-center text-sm text-[#93a4bd]">Loading your ledger…</div>;
