@@ -42,7 +42,7 @@ test("a sale reduces stock once and gross profit is revenue minus cost", () => {
 });
 
 test("overselling and a second void are rejected", () => {
-  let ledger = emptyLedger("live");
+  const ledger = emptyLedger("live");
   const created = createProduct(ledger, {
     name: "Oil",
     sku: "OIL-1",
